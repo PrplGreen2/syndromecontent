@@ -96,6 +96,13 @@ $root = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $ContentRoot).Path)
 $root = $root.TrimEnd([char[]]@('\', '/'))
 $rootPrefix = $root + [string][IO.Path]::DirectorySeparatorChar
 
+$repoRoot = Split-Path -Parent $PSScriptRoot
+$staging = Join-Path $repoRoot 'work\release-assets'
+if (-not $DryRun) {
+    if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $staging | Out-Null
+}
+
 $index = 0
 $uploaded = 0
 $skipped = 0
@@ -126,8 +133,20 @@ foreach ($b in $m.Bundles) {
         if ($deleted.ExitCode -ne 0) { throw "could not replace asset $($b.Asset): $($deleted.Output)" }
     }
 
+    $staged = Join-Path $staging $b.Asset
+    if (Test-Path -LiteralPath $staged) { Remove-Item -LiteralPath $staged -Force }
+    try {
+        New-Item -ItemType HardLink -Path $staged -Target $local | Out-Null
+    }
+    catch {
+        Copy-Item -LiteralPath $local -Destination $staged -Force
+    }
+    if (-not (Test-Path -LiteralPath $staged -PathType Leaf)) {
+        throw "could not stage asset: $($b.Asset)"
+    }
+
     Write-Host "[$index/$($m.Bundles.Count)] upload $($b.Asset)"
-    $upload = Invoke-Gh @('release', 'upload', $Tag, $local, '--name', $b.Asset, '--repo', $Repo)
+    $upload = Invoke-Gh @('release', 'upload', $Tag, $staged, '--repo', $Repo)
     if ($upload.ExitCode -ne 0) { throw "upload failed: $($b.Asset): $($upload.Output)" }
     $uploaded++
 }
