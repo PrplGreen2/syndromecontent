@@ -98,7 +98,8 @@ foreach ($row in ($rows | Sort-Object Path)) {
     $lines.Add(('bundle {0} {1} {2} {3} {4}' -f $row.Path, $row.SizeText, $row.Sha256, $row.Base, $row.Asset))
 }
 
-$tmp = "$Manifest.tmp"
+$manifestFull = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Manifest)
+$tmp = "$manifestFull.tmp"
 [IO.File]::WriteAllLines($tmp, $lines.ToArray(), [Text.UTF8Encoding]::new($false))
 
 $candidate = Read-ContentManifest -Path $tmp
@@ -108,8 +109,8 @@ if ($check.Errors.Count -gt 0) {
     throw ("manifest validation failed:`n  " + ($check.Errors -join "`n  "))
 }
 
-Move-Item -LiteralPath $tmp -Destination $Manifest -Force
+Move-Item -LiteralPath $tmp -Destination $manifestFull -Force
 
 $totalMb = [Math]::Round(((($rows | ForEach-Object { [long]$_.SizeText } | Measure-Object -Sum).Sum) / 1MB), 1)
-Write-Host ("Wrote {0}: {1} bundles, {2} MB, version {3}" -f $Manifest, $rows.Count, $totalMb, $newVersion)
+Write-Host ("Wrote {0}: {1} bundles, {2} MB, version {3}" -f $manifestFull, $rows.Count, $totalMb, $newVersion)
 exit 0

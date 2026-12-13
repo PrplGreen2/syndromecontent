@@ -23,6 +23,7 @@ if (-not (Test-Path -LiteralPath $Manifest -PathType Leaf)) {
 }
 
 $m = Read-ContentManifest -Path $Manifest
+$manifestFull = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Manifest)
 
 if (-not $Repo) {
     $Repo = $env:GH_REPO
@@ -112,7 +113,7 @@ if (-not $SkipManifest) {
         Write-Host "would upload manifest $Manifest"
     }
     else {
-        gh release upload $Tag $Manifest --clobber --repo $Repo
+        gh release upload $Tag $manifestFull --clobber --repo $Repo
         if ($LASTEXITCODE -ne 0) { throw 'manifest upload failed' }
     }
 }
