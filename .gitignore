@@ -1,0 +1,15 @@
+content/*
+!content/.gitkeep
+work/
+*.zip
+*.part
+*.apk
+*.apk.idsig
+
+# This folder is a content channel next to several existing checkouts.
+# If it becomes its own repository, keep those checkouts out of it.
+/Sprig-main/
+/Sprigdrome/
+/Ninja/
+/.UNUSED_MODULES/
+/.WIP_MODULES/

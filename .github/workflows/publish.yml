@@ -1,0 +1,102 @@
+name: publish-content
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_url:
+        description: Public URL of a zip with the cache-style bundle tree
+        required: true
+      version:
+        description: Manifest version (UTC yyyyMMddHHmm or another increasing integer)
+        required: true
+      game:
+        description: Game version gate
+        default: '1.65.27'
+      content:
+        description: Content association gate
+        default: '1.67.8'
+      module_min:
+        description: Minimum updater module version
+        default: '1'
+      baseline:
+        description: <apkVersionCode>-<sha256 of baseline.ini>
+        required: false
+      notes:
+        description: Release notes
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download source
+        shell: pwsh
+        env:
+          SOURCE_URL: ${{ inputs.source_url }}
+        run: |
+          New-Item -ItemType Directory -Force content | Out-Null
+          $zip = Join-Path $env:RUNNER_TEMP 'content.zip'
+          Invoke-WebRequest -Uri $env:SOURCE_URL -OutFile $zip
+          Expand-Archive -LiteralPath $zip -DestinationPath content -Force
+
+      - name: Normalize bundle root
+        shell: pwsh
+        run: |
+          $root = (Resolve-Path content).Path
+          $nested = Get-ChildItem content -Directory |
+            Where-Object { $_.Name -in @('files', 'bundles') } |
+            Select-Object -First 1
+          if ($nested) { $root = $nested.FullName }
+          "CONTENT_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Get-ChildItem $root -Recurse -File | Select-Object -First 5 FullName
+
+      - name: Generate manifest
+        shell: pwsh
+        env:
+          VERSION: ${{ inputs.version }}
+          GAME: ${{ inputs.game }}
+          CONTENT: ${{ inputs.content }}
+          MODULE_MIN: ${{ inputs.module_min }}
+          BASELINE: ${{ inputs.baseline }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          $arguments = @(
+            '-Bundles', $env:CONTENT_ROOT,
+            '-Version', $env:VERSION,
+            '-Game', $env:GAME,
+            '-Content', $env:CONTENT,
+            '-ModuleMin', $env:MODULE_MIN,
+            '-Notes', $env:NOTES
+          )
+          if ($env:BASELINE) { $arguments += @('-Baseline', $env:BASELINE) }
+          ./tools/New-Manifest.ps1 @arguments
+
+      - name: Verify files
+        shell: pwsh
+        run: ./tools/Test-Manifest.ps1 -Manifest manifest.ini -VerifyFiles -Bundles $env:CONTENT_ROOT
+
+      - name: Publish release assets
+        shell: pwsh
+        run: |
+          ./tools/Publish-Content.ps1 `
+            -Manifest manifest.ini `
+            -ContentRoot $env:CONTENT_ROOT `
+            -Tag content `
+            -Repo $env:GITHUB_REPOSITORY `
+            -CreateRelease
+
+      - name: Commit manifest
+        shell: bash
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add manifest.ini
+          git diff --cached --quiet || git commit -m "Publish content ${{ inputs.version }}"
+          git push

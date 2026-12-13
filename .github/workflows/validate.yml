@@ -1,0 +1,33 @@
+name: validate
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  manifest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Reject committed payload
+        shell: bash
+        run: |
+          bad="$(git ls-files content | grep -v '^content/\.gitkeep$' || true)"
+          if [ -n "$bad" ]; then
+            echo "content/ is local staging only; do not commit bundles:"
+            echo "$bad"
+            exit 1
+          fi
+
+      - name: Validate manifest schema
+        shell: pwsh
+        run: |
+          if (-not (Test-Path manifest.ini)) {
+            Write-Warning 'manifest.ini is not generated yet; skipping schema validation.'
+            exit 0
+          }
+          ./tools/Test-Manifest.ps1 -Manifest manifest.ini -SchemaOnly
