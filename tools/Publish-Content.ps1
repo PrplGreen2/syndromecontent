@@ -15,6 +15,24 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ManifestCommon.ps1')
 
+function Invoke-Gh {
+    param([Parameter(Mandatory)][string[]]$GhArguments)
+    $old = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $code = 1
+    try {
+        $lines = & gh @GhArguments 2>&1
+        $code = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $old
+    }
+    [pscustomobject]@{
+        ExitCode = $code
+        Output   = ((@($lines) | ForEach-Object { "$_" }) -join [Environment]::NewLine).Trim()
+    }
+}
+
 if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
     throw 'gh CLI not found. Install it, then run: gh auth login'
 }
@@ -28,7 +46,9 @@ $manifestFull = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFro
 if (-not $Repo) {
     $Repo = $env:GH_REPO
     if (-not $Repo -and (Get-Command git -ErrorAction SilentlyContinue)) {
-        $url = (git remote get-url origin 2>$null)
+        $old = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try { $url = (git remote get-url origin 2>$null) } finally { $ErrorActionPreference = $old }
         if ($url -and $url -match 'github\.com[:/]([^/]+)/(.+?)(?:\.git)?$') {
             $Repo = "$($Matches[1])/$($Matches[2])"
         }
@@ -46,8 +66,9 @@ if (-not $SkipVerify) {
     }
 }
 
-$releaseJson = gh release view $Tag --repo $Repo --json assets 2>$null
-if ($LASTEXITCODE -ne 0 -or -not $releaseJson) {
+$view = Invoke-Gh @('release', 'view', $Tag, '--repo', $Repo, '--json', 'assets')
+$releaseJson = $view.Output
+if ($view.ExitCode -ne 0 -or -not $releaseJson) {
     if (-not $CreateRelease) {
         throw ("release '$Tag' does not exist. Create it first:`n" +
                "  gh release create $Tag --repo $Repo --title 'Syndrome content' --notes 'Content channel' --latest=false")
@@ -56,8 +77,11 @@ if ($LASTEXITCODE -ne 0 -or -not $releaseJson) {
         Write-Host "would create release '$Tag' in $Repo"
     }
     else {
-        gh release create $Tag --repo $Repo --title 'Syndrome content' --notes 'Content channel' --latest=false
-        if ($LASTEXITCODE -ne 0) { throw "could not create release '$Tag'" }
+        $created = Invoke-Gh @('release', 'create', $Tag, '--repo', $Repo,
+            '--title', 'Syndrome content', '--notes', 'Content channel', '--latest=false')
+        if ($created.ExitCode -ne 0) {
+            throw "could not create release '$Tag': $($created.Output)"
+        }
     }
     $releaseJson = '{"assets":[]}'
 }
@@ -98,13 +122,13 @@ foreach ($b in $m.Bundles) {
     }
 
     if ($existing.ContainsKey($b.Asset)) {
-        gh release delete-asset $Tag $b.Asset --repo $Repo --yes | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "could not replace asset $($b.Asset)" }
+        $deleted = Invoke-Gh @('release', 'delete-asset', $Tag, $b.Asset, '--repo', $Repo, '--yes')
+        if ($deleted.ExitCode -ne 0) { throw "could not replace asset $($b.Asset): $($deleted.Output)" }
     }
 
     Write-Host "[$index/$($m.Bundles.Count)] upload $($b.Asset)"
-    gh release upload $Tag $local --name $b.Asset --repo $Repo
-    if ($LASTEXITCODE -ne 0) { throw "upload failed: $($b.Asset)" }
+    $upload = Invoke-Gh @('release', 'upload', $Tag, $local, '--name', $b.Asset, '--repo', $Repo)
+    if ($upload.ExitCode -ne 0) { throw "upload failed: $($b.Asset): $($upload.Output)" }
     $uploaded++
 }
 
@@ -113,16 +137,19 @@ if (-not $SkipManifest) {
         Write-Host "would upload manifest $Manifest"
     }
     else {
-        gh release upload $Tag $manifestFull --clobber --repo $Repo
-        if ($LASTEXITCODE -ne 0) { throw 'manifest upload failed' }
+        $manifestUpload = Invoke-Gh @('release', 'upload', $Tag, $manifestFull, '--clobber', '--repo', $Repo)
+        if ($manifestUpload.ExitCode -ne 0) { throw "manifest upload failed: $($manifestUpload.Output)" }
     }
 }
 
 if (-not $DryRun) {
     $missing = @()
     for ($attempt = 1; $attempt -le 3; $attempt++) {
-        $afterJson = gh release view $Tag --repo $Repo --json assets
-        if ($LASTEXITCODE -ne 0 -or -not $afterJson) { throw 'could not verify release' }
+        $afterView = Invoke-Gh @('release', 'view', $Tag, '--repo', $Repo, '--json', 'assets')
+        if ($afterView.ExitCode -ne 0 -or -not $afterView.Output) {
+            throw "could not verify release: $($afterView.Output)"
+        }
+        $afterJson = $afterView.Output
 
         $after = $afterJson | ConvertFrom-Json
         $have = @{}
